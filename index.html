@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797246409";</script>
+<script>window.APP_VERSION = "1797246884";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -2267,19 +2267,42 @@ async function mergedLayout(p, key, say){
     const n = countA4(src, idx); out.push([fid, start, n]); start += n; }
   return out;
 }
+/* ملف دمجه المستخدم بنفسه (أو مستند لم يُدمج في التطبيق): تُجرَّب ترتيبات الأجزاء الحالية حتى يطابق عدد الصفحات
+   (كل الأجزاء أو النماذج فقط، مع غلاف العقد أو بدونه، صفحات كاملة أو تجميع الصفحات الصغيرة كما في الدمج) */
+function unitByKey(p, key){
+  const u = receiptUnits(p).find(x => x.key === key); if(u) return u;
+  const e = exOf(p).find(e => "ex:" + e.id === key); if(!e) return null;
+  const x = {key, label: e.title || e.id, n: "", parts: exParts(p, e)}; useSigned(p, [x]); return x;
+}
+async function unitLayout(p, key, total, say){
+  const unit = unitByKey(p, key); if(!unit || !unit.parts.length) throw {code: "tool_error", message: "لا توجد مستندات مُنشأة لهذه العملية."};
+  const root = await ensureFolder(DOC_ROOT, await projFolder(p, "project"), "root", p), info = []; let i = 0;
+  for(const [t, fid, opt] of unit.parts){ i++; say(`حساب صفحات ${unit.label}: ${t} (${i} من ${unit.parts.length})…`);
+    const bytes = await toPdfBytes(fid, root).catch(() => null); if(!bytes) continue;
+    const src = await PDFLib.PDFDocument.load(bytes, {ignoreEncryption: true}), all = src.getPageIndices(), cut = opt && opt.skipCover && all.length > 1 ? all.slice(1) : all;
+    info.push({t, fid: (opt && opt.signedOf) || fid, form: !!(opt && opt.qr), raw: [all.length, cut.length], a4: [countA4(src, all), countA4(src, cut)]}); }
+  const tries = [];
+  for(const forms of [false, true]) for(const cover of [1, 0]) for(const mode of ["a4", "raw"]) tries.push({forms, cover, mode});
+  for(const v of tries){ const parts = info.filter(x => !v.forms || x.form); let start = 0; const lay = parts.map(x => { const n = x[v.mode][v.cover]; const r = [x.fid, start, n]; start += n; return r; });
+    if(start === total){ lay.coverKept = v.cover === 0 && parts.some(x => x.raw[0] !== x.raw[1]); return lay; } }
+  throw {code: "tool_error", message: `عدد صفحات الملف (${total}) لا يطابق مستندات هذه العملية: ${info.map(x => `${x.t} ${x.raw[0]}`).join("، ")} صفحة. ربما رُتّبت أو أُضيفت صفحات، فلا يمكن التقسيم بأمان.`};
+}
 /* مراجعة الملفات الموقّعة قبل الحفظ: {code, files: [{name, bytes, n, unknown, fb, err, groups: [{fid, pages, t, label, n, how, on}]}]} */
 const sigReview = {};
 const pgRange = a => a.length > 1 ? `${a[0] + 1}–${a[a.length - 1] + 1}` : String(a[0] + 1);
 function sigReviewHtml(p, kind){
   const st = sigReview[kind]; if(!st || st.code !== p.code) return "";
   const pre = kind === "pay" ? "pay:" : "ex:", docs = Object.entries(p.docFiles || {}).filter(([k]) => k.startsWith(pre)).sort((a, b) => a[1].n - b[1].n);
-  const lbl = Object.fromEntries(receiptUnits(p).map(x => [x.key, x.label]));
+  const units = receiptUnits(p), lbl = Object.fromEntries(units.map(x => [x.key, x.label])), df = p.docFiles || {};
+  const loose = units.filter(x => x.key.startsWith(pre) && !df[x.key]).map(x => [x.key, x.label])
+    .concat(kind === "ex" ? exOf(p).filter(e => !units.some(x => x.key === "ex:" + e.id) && Object.keys(e.files || {}).length).map(e => ["ex:" + e.id, e.title || e.id]) : []);
   const n = st.files.reduce((a, f) => a + f.groups.filter(g => g.on).length, 0);
   return `<div class="sigrev panel" style="margin-top:12px"><h3 style="margin-top:0">مراجعة الملفات الموقّعة</h3>
     <p class="code">تُحفظ كل نسخة موقّعة بجانب الأصل في الدرايف دون حذف الأصل، وتحل محله في الدمج التالي.</p>
     ${st.files.map((f, fi) => `<p><strong>${esc(f.name)}</strong> — ${f.n} صفحة${f.unknown ? ` · <span class="review">${f.unknown} صفحة بلا بصمة تُتجاهل</span>` : ""}</p>
-      ${f.fb ? `<div class="row"><span class="review">لم أجد بصمة في هذا الملف (مدموج قبل إضافة البصمة). اختر رقم المستند المدموج ليُقسم حسب عدد صفحات أجزائه:</span>
-        <select data-sigfb="${kind}|${fi}"><option value="">— اختر —</option>${docs.map(([k, o]) => `<option value="${esc(k)}" ${f.fbKey === k ? "selected" : ""}>${o.n}.pdf — ${esc(lbl[k] || k)}</option>`).join("")}</select></div>` : ""}
+      ${f.fb ? `<div class="row"><span class="review">لم أجد بصمة في هذا الملف (أُنشئ قبل إضافة البصمة). اختر المستند أو العملية التي يخصها ليُقسم حسب عدد صفحات أجزائه:</span>
+        <select data-sigfb="${kind}|${fi}"><option value="">— اختر —</option>${docs.length ? `<optgroup label="مستندات مدموجة في التطبيق">${docs.map(([k, o]) => `<option value="${esc(k)}" ${f.fbKey === k ? "selected" : ""}>${o.n}.pdf — ${esc(lbl[k] || k)}</option>`).join("")}</optgroup>` : ""}
+          ${loose.length ? `<optgroup label="${kind === "ex" ? "عمليات" : "مستندات"} لم تُدمج في التطبيق">${loose.map(([k, l]) => `<option value="u:${esc(k)}" ${f.fbKey === "u:" + k ? "selected" : ""}>${esc(l)}</option>`).join("")}</optgroup>` : ""}</select></div>` : ""}
       ${f.err ? `<p class="msg err">${esc(f.err)}</p>` : ""}
       ${f.groups.length ? `<div class="tscroll"><table class="ptab" style="min-width:420px"><thead><tr><th>حفظ</th><th>الصفحات</th><th>المستند</th><th>الجزء</th><th>التعرّف</th></tr></thead><tbody>
         ${f.groups.map((g, gi) => `<tr><td><input type="checkbox" data-sigchk="${kind}|${fi}|${gi}" ${g.on ? "checked" : ""} ${g.t ? "" : "disabled"}></td><td class="code">${pgRange(g.pages)}</td><td>${g.n ? g.n + " — " : ""}${esc(g.label || "غير معروف")}</td><td>${esc(g.t || "جزء غير معروف")}</td><td class="code">${esc(g.how || "")}</td></tr>`).join("")}</tbody></table></div>` : ""}`).join("")}
@@ -2304,13 +2327,16 @@ async function sigScan(files, kind){
   }
   sigReview[kind] = {code: p.code, files: out};
   const ok = out.reduce((a, f) => a + f.groups.length, 0), fb = out.filter(f => f.fb).length;
-  return ok ? `تعرّفت على ${ok} جزء. راجعها ثم اضغط «حفظ النسخ الموقّعة».` : fb ? "لم أجد بصمة. اختر رقم المستند المدموج للتقسيم حسب الصفحات." : "لا شيء للحفظ.";
+  return ok ? `تعرّفت على ${ok} جزء. راجعها ثم اضغط «حفظ النسخ الموقّعة».` : fb ? "لم أجد بصمة. اختر المستند أو العملية للتقسيم حسب الصفحات." : "لا شيء للحفظ.";
 }
 async function sigFallback(kind, fi, key){
   const p = projects[current], st = sigReview[kind], f = st && st.files[fi]; if(!f) return;
   f.fbKey = key; f.groups = []; f.err = ""; f.merged = true;
   if(key){
-    const lay = await mergedLayout(p, key, sigSay(kind)), idx = fpIndex(p), total = lay.reduce((a, x) => a + x[2], 0);
+    let lay; try{ lay = key.startsWith("u:") ? await unitLayout(p, key.slice(2), f.n, sigSay(kind)) : await mergedLayout(p, key, sigSay(kind)); }
+    catch(e){ f.err = e && e.message || mcpMessage(e); renderDocs(p, kind); return; }
+    const idx = fpIndex(p), total = lay.reduce((a, x) => a + x[2], 0);
+    if(lay.coverKept) f.merged = false;
     if(total !== f.n) f.err = `عدد صفحات الملف (${f.n}) لا يطابق المستند المدموج (${total}). ربما أُضيفت صفحة أو حُذفت، فلا يمكن التقسيم بأمان.`;
     else f.groups = lay.filter(x => x[2] > 0).map(([fid, s, c]) => { const hit = idx[fid] || {};
       return {fid: hit.fid || fid, pages: Array.from({length: c}, (_, i) => s + i), t: hit.t || "", label: hit.label || "", n: hit.n || "", how: "عدد الصفحات", on: !!hit.t}; });
