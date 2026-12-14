@@ -95,8 +95,18 @@
 
   /* ---------- أدوات الدرايف (بنفس أسماء أداة Claude) ---------- */
   const tools = {
+    /* معرّفات ملفات محجوزة مسبقاً: تسمح بوضع بصمة المستند (معرّفه) داخله قبل رفعه */
+    async generate_ids(i) {
+      const r = await (await gfetch(`${API}/files/generateIds?count=${i.count || 1}&space=drive&type=files`)).json();
+      return { ids: r.ids || [] };
+    },
+    async get_file_metadata(i) {
+      const r = await (await gfetch(`${API}/files/${i.fileId}?fields=id,name,parents,trashed`)).json();
+      return { id: r.id, title: r.name, parents: r.parents || [], trashed: !!r.trashed };
+    },
     async create_file(i) {
       const meta = { name: i.title };
+      if (i.id) meta.id = i.id;
       if (i.parentId) meta.parents = [i.parentId];
       const content = i.base64Content;
       if (!content) {

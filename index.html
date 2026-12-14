@@ -287,14 +287,15 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1795432197";</script>
+<script>window.APP_VERSION = "1797246409";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="platform.js?v=1795429784"></script>
+<script src="platform.js?v=1797246409"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="lib/qrcode.min.js?v=1"></script>
 <script>
 const FOLD = {ids:"18eV2mGT2pvnhowEqtIzVY_1OtYgxkB82", cvs:"1_uv_DQ_B0F7XS_bczK7BkxSRBKfq46gL", personDocs:"1jirXMEXfcHWTdy1ry4CwRsn0efvTHGR0"};
 const INLINE_LIMIT = 700 * 1024;
@@ -691,14 +692,14 @@ function mcpMessage(e){
   }
 }
 
-async function upload(f, folder, base){
+async function upload(f, folder, base, id){
   if(!mcp){ throw {code:"no_mcp"}; }
   const ext = (f.name.split(".").pop() || "bin").toLowerCase();
   const title = `${base}.${ext}`;
   const type = f.type || "application/octet-stream";
   const call = async content => {
     const r = await mcp.callTool("Google Drive", "create_file", {
-      title, parentId: folder, contentMimeType: type, disableConversionToGoogleType: true, base64Content: content });
+      title, parentId: folder, contentMimeType: type, disableConversionToGoogleType: true, base64Content: content, ...(id ? {id} : {}) });
     let pl = r.payload;
     if(typeof pl === "string"){ try{ pl = JSON.parse(pl); }catch(_){} }
     return {id: (pl && pl.id) || "", title: (pl && pl.title) || title};
@@ -903,7 +904,7 @@ const xmlEsc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace
 
 const DOCX_T = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const editLink = (id, np) => `<a href="https://docs.google.com/document/d/${esc(id)}/edit" target="_blank" rel="noopener">تعديل Word</a>${np ? "" : `<button type="button" class="prbtn" data-print="${esc(id)}" title="طباعة نسخة واحدة">🖨 طباعة</button>`}`;
-async function wordToPdf(wordId, folder, base, marks){
+async function wordToPdf(wordId, folder, base, marks, qr){
   const r = await mcp.callTool("Google Drive", "download_file_content", {fileId: wordId});
   const b64 = findB64(r, 0).replace(/\s/g, ""); if(!b64) throw {code:"tool_error", message:"تعذّر تحميل ملف Word من الدرايف."};
   const gr = await mcp.callTool("Google Drive", "create_file", {title: base + " (مؤقت)", parentId: folder, contentMimeType: DOCX_T, base64Content: b64});
@@ -913,7 +914,7 @@ async function wordToPdf(wordId, folder, base, marks){
     const p64 = findB64(ex, 0); if(!p64) throw {code:"tool_error", message:"تعذّر تحويل العقد إلى PDF."};
     let blob = b64ToBlob(p64, "application/pdf"), sg = null;
     if(marks && marks.length){ sg = await signPdf(new Uint8Array(await blob.arrayBuffer()), marks); blob = new Blob([sg.bytes], {type: "application/pdf"}); }
-    const r = await upload(new File([blob], base + ".pdf", {type: "application/pdf"}), folder, base);
+    const r = await fpUpload(blob, folder, base, qr);
     return {...r, sign: sg};
   } finally { if(gid) await trash(gid).catch(() => {}); }
 }
@@ -1397,7 +1398,7 @@ async function tsMake(btn){
         const pdf64 = findB64(ex, 0);
         if(pdf64){ let pb = b64ToBlob(pdf64, "application/pdf");
           const sg = await signPdf(new Uint8Array(await pb.arrayBuffer()), tsMarks(p, pos, v)); pb = new Blob([sg.bytes], {type: "application/pdf"}); miss.push(...sg.missing);
-          const pu = await upload(new File([pb], base + ".pdf", {type:"application/pdf"}), folder, base); pdfId = pu.id; }
+          const pu = await fpUpload(pb, folder, base); pdfId = pu.id; }
       } finally { await trash(gid); }
       const old = files[id];
       files[id] = {xlsx: xu.id, pdf: pdfId, at: today()};
@@ -1759,7 +1760,7 @@ async function xlsxPdfBytes(blob, folder, base, tpl){
     const bin = atob(p64), u = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u;
   } finally { await trash(gid).catch(() => {}); }
 }
-async function saveXP(blob, folder, base, tpl, marks){
+async function saveXP(blob, folder, base, tpl, marks, qr){
   const XT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const xu = await upload(new File([blob], base + ".xlsx", {type: XT}), folder, base);
   const pg = await pageOf(tpl), src = pg.range ? new Blob([await trimForPdf(new Uint8Array(await blob.arrayBuffer()), pg.range)]) : blob;
@@ -1771,7 +1772,7 @@ async function saveXP(blob, folder, base, tpl, marks){
     const p64 = findB64(ex, 0);
     if(p64){ let pb = b64ToBlob(p64, "application/pdf");
       if(marks && marks.length){ const sg = await signPdf(new Uint8Array(await pb.arrayBuffer()), marks); pb = new Blob([sg.bytes], {type: "application/pdf"}); (saveXP.missing ||= []).push(...sg.missing.map(x => `${base}: ${x}`)); }
-      const pu = await upload(new File([pb], base + ".pdf", {type:"application/pdf"}), folder, base); pdf = pu.id; }
+      const pu = await fpUpload(pb, folder, base, qr); pdf = pu.id; }
   } finally { if(gid) await trash(gid); }
   return {xlsx: xu.id, pdf, at: today()};
 }
@@ -2049,6 +2050,7 @@ function receiptUnits(p){
   });
   u.sort((a, b) => a.date.localeCompare(b.date) || a.line.localeCompare(b.line, undefined, {numeric: true}) || a.key.localeCompare(b.key));
   u.forEach((x, i) => x.n = i + 1);
+  useSigned(p, u);
   return u;
 }
 /* المستند المدموج متغيّر إذا تغيّرت ملفاته منذ الدمج (src = معرّفات الملفات وقت الدمج) */
@@ -2095,10 +2097,10 @@ function renderDocs(p, kind){
   const todo = mine.filter(x => needMerge(x, df)), nStale = todo.filter(x => df[x.key]).length, nNew = todo.length - nStale;
   setTimeout(() => checkLegacy(p).catch(() => {}));
   box.innerHTML = `<details class="settings panel" open><summary><span>دمج مستندات ${kind === "pay" ? "الموظفين" : "المصاريف"} — ${monLabel(month)}</span></summary>
-    <div class="phead">${monthPick(kind === "pay" ? "docp" : "doce", month, true)}<span class="msg" id="doc-msg-${kind}" aria-live="polite"></span><button type="button" data-docmake="${kind}" ${todo.length ? "" : "disabled"}>${todo.length ? `دمج ${[nNew ? `الجديد (${nNew})` : "", nStale ? `المتغيّر (${nStale})` : ""].filter(Boolean).join(" و")}` : mine.length ? "كل المستندات محدّثة" : "لا شيء للدمج في هذا الشهر"}</button></div>
+    <div class="phead">${monthPick(kind === "pay" ? "docp" : "doce", month, true)}<span class="msg" id="doc-msg-${kind}" aria-live="polite"></span><button type="button" class="ghost" data-sigpick="${kind}" title="ملف PDF موقّع خارج التطبيق، مدموج أو مستند واحد: يُقسم ويُحفظ كنسخة موقّعة تدخل في الدمج">رفع ملف موقّع</button><input type="file" accept="application/pdf,.pdf" multiple data-sigup="${kind}" hidden><button type="button" data-docmake="${kind}" ${todo.length ? "" : "disabled"}>${todo.length ? `دمج ${[nNew ? `الجديد (${nNew})` : "", nStale ? `المتغيّر (${nStale})` : ""].filter(Boolean).join(" و")}` : mine.length ? "كل المستندات محدّثة" : "لا شيء للدمج في هذا الشهر"}</button></div>
     <p class="code">كل إيصال دفع مع مرفقاته يُدمج في ملف PDF واحد اسمه رقمه التسلسلي في المشروع (حسب تاريخ الإيصال)، وهو نفسه رقم الحركة في التقرير المالي. يُحفظ في الدرايف ونسخة في مجلد الكمبيوتر.</p>
     ${mine.length ? `<div class="tscroll"><table class="ptab" style="min-width:420px"><thead><tr><th>الرقم</th><th>تاريخ الإيصال</th><th>المستند</th><th>الملف</th></tr></thead><tbody>
-      ${mine.map(x => `<tr><td class="code">${x.n}</td><td class="code">${dmy(x.date)}</td><td>${esc(x.label)}${(m => m.length ? ` <span class="pill err" title="يُدمج بدونها، وعند اكتمالها يظهر «يحتاج إعادة دمج»">ناقص: ${esc(m.join("، "))}</span>` : "")(unitMissing(p, x))}</td><td>${df[x.key] ? dlink(df[x.key].id, df[x.key].n + ".pdf") + (df[x.key].n !== x.n ? ' <span class="pill err">يحتاج إعادة ترقيم</span>' : "") + (isStale(x, df) ? ' <span class="pill err">تغيّر — يحتاج إعادة دمج</span>' : "") + ` <button type="button" class="x" data-deldoc="${esc(x.key)}">حذف</button>` : '<span class="code">لم يُدمج</span>'}</td></tr>`).join("")}</tbody></table></div>` : (() => {
+      ${mine.map(x => `<tr><td class="code">${x.n}</td><td class="code">${dmy(x.date)}</td><td>${esc(x.label)}${(m => m.length ? ` <span class="pill err" title="يُدمج بدونها، وعند اكتمالها يظهر «يحتاج إعادة دمج»">ناقص: ${esc(m.join("، "))}</span>` : "")(unitMissing(p, x))}${(k => k.length ? ` <span class="pill read" title="${esc(k.join("، "))}">موقّع: ${k.length}</span>` : "")(x.parts.filter(q => q[2] && q[2].signedOf).map(q => q[0]))}</td><td>${df[x.key] ? dlink(df[x.key].id, df[x.key].n + ".pdf") + (df[x.key].n !== x.n ? ' <span class="pill err">يحتاج إعادة ترقيم</span>' : "") + (isStale(x, df) ? ' <span class="pill err">تغيّر — يحتاج إعادة دمج</span>' : "") + ` <button type="button" class="x" data-deldoc="${esc(x.key)}">حذف</button>` : '<span class="code">لم يُدمج</span>'}</td></tr>`).join("")}</tbody></table></div>` : (() => {
       const months = [...new Set(units.filter(x => x.key.startsWith(pre)).map(x => x.month))].sort();
       const open = kind === "ex" ? exOf(p).filter(e => !((e.files || {}).RCPT || (e.files || {}).TRN)) : [];
       return `<p class="empty">لا توجد إيصالات دفع في ${monLabel(month)}، فلا شيء يُدمج. يُدمج كل مصروف بعد إنشاء إيصال الدفع له، في شهر تاريخ الإيصال.</p>`
@@ -2107,6 +2109,7 @@ function renderDocs(p, kind){
     ${bad.length ? `<div class="row"><p class="review" style="margin:0">${bad.length} مستند محفوظ برقم قديم. أعد ترقيمها قبل الدمج.</p><button type="button" data-renum="${kind}">إعادة الترقيم (${bad.length})</button></div>` : ""}
     <div class="current">${dirHandle ? "مجلد الكمبيوتر: <strong>" + esc(dirHandle.name) + "</strong> ← " + esc(p.code) : (canPickDir() ? "لم يُحدد مجلد على الكمبيوتر، تُستخدم التنزيلات العادية." : "اختيار مجلد غير مدعوم في هذا المتصفح، تُستخدم التنزيلات العادية.")} ${canPickDir() ? `<button type="button" class="ghost" data-pickdir="${kind}">${dirHandle ? "تغيير المجلد" : "اختيار مجلد الحفظ"}</button>` : ""}</div>
     ${st.links ? `<div class="current">${st.links}</div>` : ""}
+    ${sigReviewHtml(p, kind)}
   </details>`;
 }
 function renderDocList(p){
@@ -2149,24 +2152,208 @@ async function renumberDocs(say){
 /* توحيد الصفحات على مقاس A4: الصفحات الصغيرة (كوجهي الهوية) تُجمع اثنتين في صفحة */
 async function addA4(out, src, idx){
   const W = 595.28, H = 841.89, M = 28, isA4 = (w, h) => Math.abs(Math.min(w, h) - W) < 8 && Math.abs(Math.max(w, h) - H) < 8;
-  let pending = null;
+  let pending = null; const added = [];
   const flush = () => { pending = null; };
   for(const i of idx){
     const pg = src.getPage(i), {width: w, height: h} = pg.getSize();
-    if(isA4(w, h)){ flush(); const [cp] = await out.copyPages(src, [i]); out.addPage(cp); continue; }
+    if(isA4(w, h)){ flush(); const [cp] = await out.copyPages(src, [i]); added.push([out.addPage(cp), i]); continue; }
     const ep = await out.embedPage(pg);
     const small = w <= W && h <= H / 2 + 20;
     if(small){
       const slotH = (H - 3 * M) / 2, sc = Math.min((W - 2 * M) / w, slotH / h);
-      if(!pending){ const np = out.addPage([W, H]); np.drawPage(ep, {x: (W - w * sc) / 2, y: H - M - h * sc, width: w * sc, height: h * sc}); pending = np; }
+      if(!pending){ const np = out.addPage([W, H]); np.drawPage(ep, {x: (W - w * sc) / 2, y: H - M - h * sc, width: w * sc, height: h * sc}); pending = np; added.push([np, i]); }
       else { pending.drawPage(ep, {x: (W - w * sc) / 2, y: M + (slotH - h * sc), width: w * sc, height: h * sc}); pending = null; }
       continue;
     }
     flush();
     const land = w > h, PW = land ? H : W, PH = land ? W : H, sc = Math.min((PW - 2 * M) / w, (PH - 2 * M) / h);
-    const np = out.addPage([PW, PH]); np.drawPage(ep, {x: (PW - w * sc) / 2, y: (PH - h * sc) / 2, width: w * sc, height: h * sc});
+    const np = out.addPage([PW, PH]); np.drawPage(ep, {x: (PW - w * sc) / 2, y: (PH - h * sc) / 2, width: w * sc, height: h * sc}); added.push([np, i]);
   }
+  return added;
 }
+
+/* ===== بصمة المستندات =====
+   كل صفحة تحمل معرّف ملفها الأصلي في الدرايف ورقم صفحتها: نص مخفي (يبقى مع التوقيع الرقمي)،
+   ورمز QR صغير في الزاوية السفلية لنماذج المصاريف التي تُطبع للمتعاقدين (يبقى بعد الطباعة والمسح).
+   عند رفع ملف موقّع خارج التطبيق تُقرأ البصمة، فيُقسم الملف ويُحفظ كل جزء كنسخة موقّعة تحل محل الأصل في الدمج. */
+const FP_RE = /F1\.([A-Za-z0-9_-]{20,})\.(\d+)/;
+const fpText = (fid, pg) => `F1.${fid}.${pg}`;
+function fpStampPage(page, font, text, qr){
+  page.drawText(text, {x: 2, y: 2, size: 2, font, color: PDFLib.rgb(1, 1, 1)});
+  if(!qr || !window.qrcode) return;
+  const q = qrcode(0, "M"); q.addData(text, "Byte"); q.make();
+  const n = q.getModuleCount(), size = 14 * MM, m = size / n, x0 = 7 * MM, y0 = 7 * MM, pad = 3 * m;
+  page.drawRectangle({x: x0 - pad, y: y0 - pad, width: size + 2 * pad, height: size + 2 * pad, color: PDFLib.rgb(1, 1, 1)});
+  for(let r = 0; r < n; r++){ let c = 0;
+    while(c < n){ if(!q.isDark(r, c)){ c++; continue; } let e = c; while(e < n && q.isDark(r, e)) e++;
+      page.drawRectangle({x: x0 + c * m, y: y0 + size - (r + 1) * m, width: (e - c) * m, height: m, color: PDFLib.rgb(0, 0, 0)}); c = e; } }
+}
+async function fpStamp(bytes, fid, qr){
+  const doc = await PDFLib.PDFDocument.load(bytes, {ignoreEncryption: true}), font = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+  doc.getPages().forEach((pg, i) => fpStampPage(pg, font, fpText(fid, i + 1), qr));
+  return await doc.save();
+}
+/* رفع PDF مُنشأ مع بصمته: يُحجز معرّف الملف في الدرايف أولاً ثم يُكتب داخل الملف قبل رفعه */
+async function fpUpload(blob, folder, base, qr){
+  const file = b => new File([b], base + ".pdf", {type: "application/pdf"});
+  let id = "", stamped = null;
+  try{
+    const r = await mcp.callTool("Google Drive", "generate_ids", {count: 1});
+    let pl = r && r.payload; if(typeof pl === "string"){ try{ pl = JSON.parse(pl); }catch(_){} }
+    id = ((pl && pl.ids) || [])[0] || "";
+    if(id) stamped = new Blob([await fpStamp(new Uint8Array(await blob.arrayBuffer()), id, qr)], {type: "application/pdf"});
+  }catch(_){ id = ""; }
+  if(id && stamped){ try{ return await upload(file(stamped), folder, base, id); }catch(_){} }
+  return await upload(file(blob), folder, base);
+}
+/* هل الملف مختوم ببصمته منذ إنشائه؟ (حتى لا يُضاف رمز QR ثانٍ عند الدمج) */
+const fpSeen = {};
+async function hasFp(fid, bytes){
+  if(fid in fpSeen) return fpSeen[fid];
+  try{ pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+    const d = await pdfjsLib.getDocument({data: bytes.slice(0)}).promise, tc = await (await d.getPage(1)).getTextContent();
+    return fpSeen[fid] = FP_RE.test(tc.items.map(i => i.str || "").join("")); }catch(_){ return fpSeen[fid] = false; }
+}
+/* النسخ الموقّعة تحل محل الأصل في أجزاء المستند (p.signed: معرّف الأصل ← النسخة الموقّعة) */
+function useSigned(p, units){
+  const sg = p.signed || {};
+  units.forEach(x => x.parts = x.parts.map(([t, fid, opt]) => { const s = sg[fid];
+    return s && s.id ? [t, s.id, {...(opt || {}), skipCover: s.merged ? false : !!(opt && opt.skipCover), signedOf: fid}] : [t, fid, opt]; }));
+}
+/* فهرس كل ملفات المشروع التي قد تعود موقّعة: معرّف الملف (الأصل أو نسخته الموقّعة) ← الجزء */
+function fpIndex(p){
+  const idx = {}, units = receiptUnits(p), inUnits = new Set(units.map(x => x.key));
+  const extra = exOf(p).filter(e => !inUnits.has("ex:" + e.id)).map(e => { const x = {key: "ex:" + e.id, label: e.title || e.id, n: "", parts: exParts(p, e)}; useSigned(p, [x]); return x; });
+  units.concat(extra).forEach(x => x.parts.forEach(([t, fid, opt]) => { const o = (opt && opt.signedOf) || fid; const hit = {fid: o, t, key: x.key, label: x.label, n: x.n};
+    idx[o] = hit; if(opt && opt.signedOf) idx[fid] = hit; }));
+  return idx;
+}
+let jsqrLoading = null;
+const loadJsQR = () => window.jsQR ? Promise.resolve() : (jsqrLoading ||= new Promise((res, rej) => {
+  const sc = document.createElement("script"); sc.src = "lib/jsQR.min.js?v=1"; sc.onload = res;
+  sc.onerror = () => { jsqrLoading = null; rej({code: "tool_error", message: "تعذّر تحميل قارئ رمز QR."}); }; document.head.appendChild(sc); }));
+/* قراءة بصمة صفحة: النص المخفي أولاً، ثم رمز QR في زوايا الصفحة (الملف الممسوح قد يكون مقلوباً)، ثم الصفحة كلها */
+async function fpReadPage(pg){
+  const tc = await pg.getTextContent(), m = FP_RE.exec(tc.items.map(i => i.str || "").join(""));
+  if(m) return {fid: m[1], how: "بصمة مخفية"};
+  await loadJsQR();
+  const vp = pg.getViewport({scale: 3}), c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const g = c.getContext("2d", {willReadFrequently: true}); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  await pg.render({canvasContext: g, viewport: vp}).promise;
+  const W = c.width, H = c.height, w = Math.round(W * 0.4), h = Math.round(H * 0.3);
+  const scan = (x, y, cw, ch) => { const d = g.getImageData(x, y, cw, ch), q = jsQR(d.data, cw, ch, {inversionAttempts: "attemptBoth"}), r = q && FP_RE.exec(q.data); return r ? {fid: r[1], how: "رمز QR"} : null; };
+  for(const [x, y] of [[0, H - h], [W - w, H - h], [0, 0], [W - w, 0]]){ const r = scan(x, y, w, h); if(r) return r; }
+  return scan(0, 0, W, H);
+}
+/* عدد الصفحات التي يأخذها جزء في الملف المدموج (نفس منطق addA4) — للملفات المدموجة قبل البصمة */
+function countA4(src, idx){
+  const W = 595.28, H = 841.89, isA4 = (w, h) => Math.abs(Math.min(w, h) - W) < 8 && Math.abs(Math.max(w, h) - H) < 8;
+  let n = 0, pending = false;
+  for(const i of idx){ const {width: w, height: h} = src.getPage(i).getSize();
+    if(isA4(w, h)){ pending = false; n++; continue; }
+    if(w <= W && h <= H / 2 + 20){ if(!pending){ n++; pending = true; } else pending = false; continue; }
+    pending = false; n++; }
+  return n;
+}
+async function mergedLayout(p, key, say){
+  const o = (p.docFiles || {})[key]; if(!o) throw {code: "tool_error", message: "المستند المدموج غير موجود."};
+  if(o.pages) return o.pages;
+  const unit = receiptUnits(p).find(x => x.key === key), optOf = {}; (unit ? unit.parts : []).forEach(([, fid, opt]) => { optOf[fid] = opt; if(opt && opt.signedOf) optOf[opt.signedOf] = opt; });
+  const root = await ensureFolder(DOC_ROOT, await projFolder(p, "project"), "root", p), out = []; let start = 0, i = 0;
+  for(const fid of o.src || []){ i++; say(`حساب صفحات المستند ${o.n}: الجزء ${i} من ${o.src.length}…`);
+    const bytes = await toPdfBytes(fid, root).catch(() => null); if(!bytes) continue;
+    const src = await PDFLib.PDFDocument.load(bytes, {ignoreEncryption: true}), opt = optOf[fid];
+    let idx = src.getPageIndices(); if(opt && opt.skipCover && idx.length > 1) idx = idx.slice(1);
+    const n = countA4(src, idx); out.push([fid, start, n]); start += n; }
+  return out;
+}
+/* مراجعة الملفات الموقّعة قبل الحفظ: {code, files: [{name, bytes, n, unknown, fb, err, groups: [{fid, pages, t, label, n, how, on}]}]} */
+const sigReview = {};
+const pgRange = a => a.length > 1 ? `${a[0] + 1}–${a[a.length - 1] + 1}` : String(a[0] + 1);
+function sigReviewHtml(p, kind){
+  const st = sigReview[kind]; if(!st || st.code !== p.code) return "";
+  const pre = kind === "pay" ? "pay:" : "ex:", docs = Object.entries(p.docFiles || {}).filter(([k]) => k.startsWith(pre)).sort((a, b) => a[1].n - b[1].n);
+  const lbl = Object.fromEntries(receiptUnits(p).map(x => [x.key, x.label]));
+  const n = st.files.reduce((a, f) => a + f.groups.filter(g => g.on).length, 0);
+  return `<div class="sigrev panel" style="margin-top:12px"><h3 style="margin-top:0">مراجعة الملفات الموقّعة</h3>
+    <p class="code">تُحفظ كل نسخة موقّعة بجانب الأصل في الدرايف دون حذف الأصل، وتحل محله في الدمج التالي.</p>
+    ${st.files.map((f, fi) => `<p><strong>${esc(f.name)}</strong> — ${f.n} صفحة${f.unknown ? ` · <span class="review">${f.unknown} صفحة بلا بصمة تُتجاهل</span>` : ""}</p>
+      ${f.fb ? `<div class="row"><span class="review">لم أجد بصمة في هذا الملف (مدموج قبل إضافة البصمة). اختر رقم المستند المدموج ليُقسم حسب عدد صفحات أجزائه:</span>
+        <select data-sigfb="${kind}|${fi}"><option value="">— اختر —</option>${docs.map(([k, o]) => `<option value="${esc(k)}" ${f.fbKey === k ? "selected" : ""}>${o.n}.pdf — ${esc(lbl[k] || k)}</option>`).join("")}</select></div>` : ""}
+      ${f.err ? `<p class="msg err">${esc(f.err)}</p>` : ""}
+      ${f.groups.length ? `<div class="tscroll"><table class="ptab" style="min-width:420px"><thead><tr><th>حفظ</th><th>الصفحات</th><th>المستند</th><th>الجزء</th><th>التعرّف</th></tr></thead><tbody>
+        ${f.groups.map((g, gi) => `<tr><td><input type="checkbox" data-sigchk="${kind}|${fi}|${gi}" ${g.on ? "checked" : ""} ${g.t ? "" : "disabled"}></td><td class="code">${pgRange(g.pages)}</td><td>${g.n ? g.n + " — " : ""}${esc(g.label || "غير معروف")}</td><td>${esc(g.t || "جزء غير معروف")}</td><td class="code">${esc(g.how || "")}</td></tr>`).join("")}</tbody></table></div>` : ""}`).join("")}
+    <div class="row"><span class="msg" id="sig-msg-${kind}" aria-live="polite"></span><span><button type="button" class="x" data-sigcancel="${kind}">إلغاء</button> <button type="button" data-sigsave="${kind}" ${n ? "" : "disabled"}>حفظ النسخ الموقّعة (${n})</button></span></div></div>`;
+}
+const sigSay = kind => (t, err) => { const m = $("#sig-msg-" + kind) || $("#doc-msg-" + kind); if(m){ m.className = "msg" + (err ? " err" : ""); m.textContent = t; } if(err) notice("الملف الموقّع: " + t, true); };
+async function sigScan(files, kind){
+  const p = projects[current], say = (t, err) => sigSay(kind)(t, err);
+  if(!window.pdfjsLib || !window.PDFLib) throw {code: "tool_error", message: "مكتبات PDF غير محمّلة."};
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+  const idx = fpIndex(p), out = [];
+  for(const f of files){
+    const bytes = new Uint8Array(await f.arrayBuffer()), doc = await pdfjsLib.getDocument({data: bytes.slice(0)}).promise, by = new Map(), order = [];
+    let unknown = 0;
+    for(let i = 1; i <= doc.numPages; i++){ say(`قراءة ${f.name}: صفحة ${i} من ${doc.numPages}…`);
+      const r = await fpReadPage(await doc.getPage(i)).catch(() => null), hit = r && idx[r.fid];
+      if(!hit){ unknown++; continue; }
+      if(!by.has(hit.fid)){ by.set(hit.fid, {fid: hit.fid, pages: [], t: hit.t, label: hit.label, n: hit.n, how: r.how, on: true}); order.push(hit.fid); }
+      by.get(hit.fid).pages.push(i - 1); }
+    const groups = order.map(k => by.get(k));
+    out.push({name: f.name, bytes, n: doc.numPages, unknown: groups.length ? unknown : 0, fb: !groups.length, merged: groups.length > 1, groups});
+  }
+  sigReview[kind] = {code: p.code, files: out};
+  const ok = out.reduce((a, f) => a + f.groups.length, 0), fb = out.filter(f => f.fb).length;
+  return ok ? `تعرّفت على ${ok} جزء. راجعها ثم اضغط «حفظ النسخ الموقّعة».` : fb ? "لم أجد بصمة. اختر رقم المستند المدموج للتقسيم حسب الصفحات." : "لا شيء للحفظ.";
+}
+async function sigFallback(kind, fi, key){
+  const p = projects[current], st = sigReview[kind], f = st && st.files[fi]; if(!f) return;
+  f.fbKey = key; f.groups = []; f.err = ""; f.merged = true;
+  if(key){
+    const lay = await mergedLayout(p, key, sigSay(kind)), idx = fpIndex(p), total = lay.reduce((a, x) => a + x[2], 0);
+    if(total !== f.n) f.err = `عدد صفحات الملف (${f.n}) لا يطابق المستند المدموج (${total}). ربما أُضيفت صفحة أو حُذفت، فلا يمكن التقسيم بأمان.`;
+    else f.groups = lay.filter(x => x[2] > 0).map(([fid, s, c]) => { const hit = idx[fid] || {};
+      return {fid: hit.fid || fid, pages: Array.from({length: c}, (_, i) => s + i), t: hit.t || "", label: hit.label || "", n: hit.n || "", how: "عدد الصفحات", on: !!hit.t}; });
+  }
+  renderDocs(p, kind);
+}
+async function sigSave(kind){
+  const p = projects[current], st = sigReview[kind], say = sigSay(kind); if(!st) return;
+  if(!mcp){ say("الوصول إلى Google Drive غير متاح في هذا العرض.", true); return; }
+  const signed = {...(p.signed || {})}, todo = []; st.files.forEach(f => f.groups.filter(g => g.on && g.t).forEach(g => todo.push([f, g])));
+  let fallbackDir = null, i = 0;
+  try{
+    for(const [f, g] of todo){ i++; say(`حفظ النسخة الموقّعة ${i} من ${todo.length}: ${g.t}…`);
+      const src = await PDFLib.PDFDocument.load(f.bytes, {ignoreEncryption: true}), d = await PDFLib.PDFDocument.create();
+      (await d.copyPages(src, g.pages)).forEach(pg => d.addPage(pg));
+      let parent = "";
+      try{ const r = await mcp.callTool("Google Drive", "get_file_metadata", {fileId: g.fid}); let pl = r && r.payload; if(typeof pl === "string"){ try{ pl = JSON.parse(pl); }catch(_){} }
+        if(pl && !pl.trashed) parent = (pl.parents || [])[0] || ""; }catch(_){}
+      if(!parent) parent = fallbackDir ||= await ensureFolder("نسخ موقّعة", await ensureFolder(DOC_ROOT, await projFolder(p, "project"), "root", p), "signed", p);
+      const base = `${g.label} - ${g.t} - موقّع`.replace(/[\\/:*?"<>|]/g, " ").trim();
+      const up = await upload(new File([await d.save()], base + ".pdf", {type: "application/pdf"}), parent, base);
+      const old = signed[g.fid]; if(old && old.id && old.id !== up.id) await trash(old.id).catch(() => {});
+      signed[g.fid] = {id: up.id, at: today(), merged: !!f.merged, from: f.name};
+    }
+    await db.doc("projects/" + p.code).update({signed}); p.signed = signed;
+    delete sigReview[kind]; editing = false; render(true);
+    sigSay(kind)(`تم حفظ ${todo.length} نسخة موقّعة. المستندات المتأثرة تظهر «تغيّر — يحتاج إعادة دمج»؛ اضغط زر الدمج لتدخل النسخ الموقّعة.`);
+  }catch(e){ if(i > 1){ await db.doc("projects/" + p.code).update({signed}).catch(() => {}); p.signed = signed; } say(mcpMessage(e), true); }
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("button"); if(!t) return;
+  if(t.dataset.sigpick){ const i = document.querySelector(`input[data-sigup="${t.dataset.sigpick}"]`); if(i){ i.value = ""; i.click(); } }
+  else if(t.dataset.sigcancel){ delete sigReview[t.dataset.sigcancel]; renderDocs(projects[current], t.dataset.sigcancel); }
+  else if(t.dataset.sigsave){ const k = t.dataset.sigsave; editing = true; busy(t, () => sigSave(k)).finally(() => { editing = false; }); }
+});
+document.addEventListener("change", e => {
+  const d = e.target.dataset || {};
+  if(d.sigup && e.target.files && e.target.files.length){ const k = d.sigup, files = [...e.target.files], b = document.querySelector(`[data-sigpick="${k}"]`);
+    editing = true; busy(b || e.target, async () => { try{ const m = await sigScan(files, k); renderDocs(projects[current], k); sigSay(k)(m); }catch(err){ sigSay(k)(err && err.message || mcpMessage(err), true); } }).finally(() => { editing = false; }); }
+  else if(d.sigchk){ const [k, fi, gi] = d.sigchk.split("|"), st = sigReview[k], g = st && st.files[fi] && st.files[fi].groups[gi]; if(g){ g.on = e.target.checked; renderDocs(projects[current], k); } }
+  else if(d.sigfb){ const [k, fi] = d.sigfb.split("|"), v = e.target.value; editing = true;
+    busy(e.target, () => sigFallback(k, +fi, v).catch(err => sigSay(k)(err && err.message || mcpMessage(err), true))).finally(() => { editing = false; }); }
+});
 
 async function buildDocs(say, kind){
   const month = kind === "pay" ? docMonthPay : docMonthEx, pre = kind === "pay" ? "pay:" : "ex:";
@@ -2188,13 +2375,17 @@ async function buildDocs(say, kind){
   warm(mine[0]); warm(mine[1]);
   for(const x of mine){
     n++; warm(mine[n]); warm(mine[n + 1]);
-    const merged = await PDFLib.PDFDocument.create(), skipped = [];
+    const merged = await PDFLib.PDFDocument.create(), skipped = [], layout = [], font = await merged.embedFont(PDFLib.StandardFonts.Helvetica);
     for(const [t, fid, opt] of x.parts){
       prog(`المستند ${x.n} (${n} من ${mine.length}) — ${t} · تم تحميل ${Math.min(got, total)} من ${cache.size} ملف`);
       try{ const bytes = await getB(fid); if(!bytes){ skipped.push(t); continue; }
         const src = await PDFLib.PDFDocument.load(bytes, {ignoreEncryption: true});
         let idx = src.getPageIndices(); if(opt && opt.skipCover && idx.length > 1) idx = idx.slice(1);
-        await addA4(merged, src, idx); }
+        const start = merged.getPageCount(), added = await addA4(merged, src, idx), of = (opt && opt.signedOf) || fid;
+        // بصمة كل صفحة: نص مخفي دائماً، ورمز QR لنماذج المصاريف التي لم تُختم عند إنشائها
+        const qr = !!(opt && opt.qr && !opt.signedOf) && !(await hasFp(fid, bytes));
+        added.forEach(([pg, si]) => fpStampPage(pg, font, fpText(of, si + 1), qr));
+        layout.push([of, start, merged.getPageCount() - start]); }
       catch(e){ skipped.push(t); }
     }
     const blob = new Blob([await merged.save()], {type: "application/pdf"}), name = `${x.n}.pdf`;
@@ -2202,7 +2393,7 @@ async function buildDocs(say, kind){
     const old = docFiles[x.key];
     const up = await upload(new File([blob], name, {type: "application/pdf"}), root, String(x.n));
     if(old && old.id && old.id !== up.id) await trash(old.id).catch(() => {});
-    docFiles[x.key] = {id: up.id, n: x.n, at: today(), src: srcOf(x)};
+    docFiles[x.key] = {id: up.id, n: x.n, at: today(), src: srcOf(x), pages: layout};
     if(local){ try{ await writeToDir(p.code, name, blob); }catch(e){ say("تعذّر الحفظ في مجلد الكمبيوتر: " + (e && e.message || e), true); } }
     else mergedBlobs[x.key] = {blob, name, label: String(x.n), skipped};
     const miss = unitMissing(p, x);
@@ -2888,7 +3079,7 @@ async function exGenForm(p, e, code, say){
     for(const [ref, v] of Object.entries(exFill(p, e, code, i))) x = setCell(x, ref, v === undefined ? "" : v);
     const base = `${FORM_CODE[code] || code}${e.nums[code] ? " " + e.nums[code] : ""}${copies > 1 ? " - نسخة " + (i + 1) : ""} - ${e.title || e.id}`;
     const em = exSigMarks(p, code); for(const [ref, mk] of em.cells) x = putCell(x, ref, mk);
-    out.push(await saveXP(await buildX(tpl, x), folder, base, tpl, em.marks));
+    out.push(await saveXP(await buildX(tpl, x), folder, base, tpl, em.marks, true));
   }
   const old = (e.files || {})[code];
   for(const o of [].concat(old || [])) await trashSet(o).catch(() => {});
@@ -2918,7 +3109,7 @@ async function exGenTrn(p, e, say){
   const doc = await PDFLib.PDFDocument.create();
   for(const u of out){ const src = await PDFLib.PDFDocument.load(u); (await doc.copyPages(src, src.getPageIndices())).forEach(pg => doc.addPage(pg)); }
   const base = `إيصالات تعويض المتدربين ${e.nums.TRN} - ${e.title || e.id}`;
-  const up = await upload(new File([await doc.save()], base + ".pdf", {type: "application/pdf"}), folder, base);
+  const up = await fpUpload(new Blob([await doc.save()], {type: "application/pdf"}), folder, base, true);
   const old = (e.files || {}).TRN; if(old) await trashSet(old).catch(() => {});
   e.files = e.files || {}; e.files.TRN = {pdf: up.id, at: today(), count: names.length};
 }
@@ -2994,7 +3185,7 @@ async function exClick(t){
     const e = expenses[card.dataset.exKey], o = ((e || {}).files || {}).CONTRACT; if(!o || !o.word) return say("لا يوجد ملف Word.", true);
     if(!mcp) return say("الوصول إلى Google Drive غير متاح في هذا العرض.", true);
     try{ say("جارٍ تحويل النسخة المعدّلة إلى PDF…"); const folder = await exFolder(p, e);
-      const pdf = await wordToPdf(o.word, folder, o.base || ("عقد - " + (e.title || e.id)));
+      const pdf = await wordToPdf(o.word, folder, o.base || ("عقد - " + (e.title || e.id)), null, true);
       if(o.pdf) await trash(o.pdf).catch(() => {});
       const ne = JSON.parse(JSON.stringify(e)); ne.files.CONTRACT = {...o, pdf: pdf.id, at: today()};
       await db.doc("expenses/" + card.dataset.exKey).set(ne); expenses[card.dataset.exKey] = ne; editing = false; exOpen.add(card.dataset.exKey); render(true);
@@ -3046,7 +3237,7 @@ async function exContract(p, e, say, wordOnly){
   const folder = await exFolder(p, e), base = `عقد${f.contractNo ? " " + f.contractNo : ""} - ${v.nameEn || nm} - ${e.title || e.id}`.replace(/[\\/:*?"<>|]/g, " ");
   const w = await upload(new File([blob], base + ".docx", {type: DOCX}), folder, base);
   let pdf = null;
-  if(!wordOnly){ say("جارٍ تحويل العقد إلى PDF…"); pdf = await wordToPdf(w.id, folder, base); }
+  if(!wordOnly){ say("جارٍ تحويل العقد إلى PDF…"); pdf = await wordToPdf(w.id, folder, base, null, true); }
   const old = (e.files || {}).CONTRACT; if(old){ for(const id of [old.id, old.pdf, old.xlsx, old.word]) if(id) await trash(id).catch(() => {}); }
   e.files = e.files || {}; e.files.CONTRACT = {pdf: pdf ? pdf.id : "", word: w.id, base, at: today()};
 }
@@ -3055,7 +3246,7 @@ async function exContract(p, e, say, wordOnly){
 function exParts(p, e){
   const cat = exCat(p, e), files = e.files || {}, parts = [];
   for(const c of exForms(cat)){ const o = files[c]; if(!o) continue;
-    [].concat(o).forEach((x, i, arr) => parts.push([(FORM_CODE[c] || c) + (arr.length > 1 ? " " + (i + 1) : ""), x.pdf || x.id || x.xlsx, {skipCover: c === "CONTRACT" && !!x.word}])); }
+    [].concat(o).forEach((x, i, arr) => parts.push([(FORM_CODE[c] || c) + (arr.length > 1 ? " " + (i + 1) : ""), x.pdf || x.id || x.xlsx, {skipCover: c === "CONTRACT" && !!x.word, qr: true}])); }
   exAttach(cat).forEach(t => { const id = attFile(e, t); if(id) parts.push([t, id]); });
   return parts.filter(x => x[1]);
 }
