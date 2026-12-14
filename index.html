@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797251804";</script>
+<script>window.APP_VERSION = "1797252386";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -2046,7 +2046,7 @@ function receiptUnits(p){
   });
   exOf(p).filter(e => exDone(p, e) && (e.f || {}).rcptDate).forEach(e => {
     const pos = pos0(e.line) || {};
-    u.push({key: "ex:" + e.id, date: e.f.rcptDate, month: e.f.rcptDate.slice(0, 7), line: pos.code || "", desc: e.descEn || pos.titleEn || e.title, amount: exTotals(e, true).total, label: `${pos.code ? pos.code + " - " : ""}${e.title}`, parts: exParts(p, e)});
+    u.push({key: "ex:" + e.id, date: e.f.rcptDate, month: e.f.rcptDate.slice(0, 7), line: pos.code || "", desc: e.descEn || pos.titleEn || e.title, amount: exCharged(e), label: `${pos.code ? pos.code + " - " : ""}${e.title}`, parts: exParts(p, e)});
   });
   u.sort((a, b) => a.date.localeCompare(b.date) || a.line.localeCompare(b.line, undefined, {numeric: true}) || a.key.localeCompare(b.key));
   u.forEach((x, i) => x.n = i + 1);
@@ -2862,6 +2862,9 @@ function exOf(p){ return Object.entries(expenses).filter(([k, e]) => e.project =
 function exCat(p, e){ const cfg = ecfg(); const id = e.cat || ((p.expense || {}).lines || {})[e.line] || LINE_DEFAULT[e.line] || ""; return (cfg.categories || []).find(c => c.id === id) || null; }
 function exForms(cat){ return cat ? FORMS.map(x => x[0]).filter(k => (cat.docs || {})[k]) : []; }
 function exAttach(cat){ return cat ? (ecfg().docTypes || []).filter(t => (cat.docs || {})[t]) : []; }
+/* المبلغ المحمّل على المنحة (e.f.charged، اختياري): فارغ = المجموع كاملاً. يُستخدم في الإيصال والتقرير والدمج، والطلب والعقد يبقيان بالمجموع */
+const hasCharged = e => { const c = (e.f || {}).charged; return c !== undefined && c !== null && String(c).trim() !== ""; };
+function exCharged(e){ return hasCharged(e) ? num(e.f.charged) : exTotals(e, true).total; }
 function itemPrice(it){ return it.sp !== "" && it.sp !== undefined && it.sp !== null ? num(it.sp) : num(it.p); }
 function exTotals(e, supplier){
   const items = e.items || [], f = e.f || {};
@@ -2901,7 +2904,7 @@ const trnList = t => String(t || "").split("\n").map(x => x.trim()).filter(Boole
 const trnShare = (t, total) => { const n = trnList(t).length; return n ? Math.round(total / n * 100) / 100 : 0; };
 const cur0 = p => (p.expense || {}).currency || (p.contract || {}).currency || "";
 function trnInfo(t, total, cur){ const n = trnList(t).length; return n ? `${n} متدرب — لكل متدرب ${trnShare(t, total)} ${esc(cur || "")} (إجمالي المصروف ${total} ÷ ${n})` : "لا أسماء بعد."; }
-function trnUpd(card){ const e = exRead(card), info = card.querySelector(".trninfo"); if(info) info.textContent = trnInfo(e.f.trnNames, exTotals(e, true).total, cur0(projects[current])); }
+function trnUpd(card){ const e = exRead(card), info = card.querySelector(".trninfo"); if(info) info.textContent = trnInfo(e.f.trnNames, exCharged(e), cur0(projects[current])); }
 async function trnReadExcel(file){
   const wb = XLSX.read(await file.arrayBuffer(), {type: "array"}), ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, {header: 1, range: "A2:A100000", defval: "", blankrows: false});
@@ -2941,11 +2944,12 @@ function exCard(p, e){
   const sup = f.sup || {};
   return `<details class="excard" data-ex-key="${k}" ${exOpen.has(e.key) ? "open" : ""}>
     <summary class="card-head" style="cursor:pointer"><div><div class="title">${esc(e.title || "عملية صرف")}</div>
-      <div class="code">${line ? "بند " + esc(line.code) + " · " : ""}${cat ? esc(cat.name) : '<span class="review">لا فئة مربوطة — حددها في أنشطة المشروع</span>'} · المجموع ${T.total.toLocaleString("en-US")}${e.month ? " · " + monLabel(e.month) : ""}${e.done ? " · مكتملة" : ""}</div></div><span class="chips">${status}</span></summary>
+      <div class="code">${line ? "بند " + esc(line.code) + " · " : ""}${cat ? esc(cat.name) : '<span class="review">لا فئة مربوطة — حددها في أنشطة المشروع</span>'} · المجموع ${T.total.toLocaleString("en-US")}${hasCharged(e) ? " · المحمّل على المنحة " + exCharged(e).toLocaleString("en-US") : ""}${e.month ? " · " + monLabel(e.month) : ""}${e.done ? " · مكتملة" : ""}</div></div><span class="chips">${status}</span></summary>
     ${!cat || !forms.length ? '<p class="review">حدّد توثيقات هذه الفئة من تبويب «أنشطة المشروع» أولاً.</p>' : `
     <div class="sgrid">
       <div><label>طريقة الإنشاء</label><select name="mode"><option value="stage" ${mode === "stage" ? "selected" : ""}>مرحلة بمرحلة</option><option value="full" ${mode === "full" ? "selected" : ""}>إنشاء كامل دفعة واحدة</option></select></div>
       ${inp("title", "الهدف / الوصف", e.title)}
+      ${inp("charged", "المبلغ المحمّل على المنحة", f.charged, "number", `min="0" placeholder="فارغ = المجموع كاملاً (${T.total.toLocaleString("en-US")})" title="للإيصال والتقرير. الطلب وأمر الشراء والعقد تبقى بالمجموع الكامل"`)}
       ${inp("descEn", "الوصف بالإنجليزية (للتقرير المالي)", e.descEn, "", `dir="ltr" placeholder="${esc(((p.positions || []).find(x => pid(x) === e.line) || {}).titleEn || "")}"`)}
     </div>
     <h3>المواد أو الخدمات</h3>
@@ -2992,7 +2996,7 @@ function exCard(p, e){
     ${sec("TRN", "إيصالات تعويض المتدربين — ملف PDF واحد", `${has("RCPT") ? "" : `<div class="sgrid">${inp("rcptDate", "تاريخ الإيصالات (يحدد شهر العملية)", f.rcptDate, "date")}${inp("rcptPurpose", "الهدف في الإيصال", f.rcptPurpose, "", 'placeholder="افتراضياً: الهدف / الوصف"')}</div>`}
       <div class="file"><label style="margin:0">ملف Excel بالأسماء (العمود A من الخلية A2 وما تحتها)</label><input type="file" name="trnFile" accept=".xlsx,.xls,.csv"></div>
       <label>أسماء المتدربين (اسم في كل سطر — تُملأ من الملف ويمكن تعديلها)</label><textarea name="trnNames" rows="5" style="width:100%">${esc(f.trnNames || "")}</textarea>
-      <div class="code trninfo">${trnInfo(f.trnNames, T.total, cur0(p))}</div>`)}
+      <div class="code trninfo">${trnInfo(f.trnNames, exCharged(e), cur0(p))}</div>`)}
     ${att.length ? `<fieldset class="exs"><legend>المستندات المرفقة</legend>${att.map(t => `<div class="file"><label style="margin:0">${esc(t)} ${isSkip(e, t) ? "" : cat.docs[t] === "req" ? '<span class="req">*</span>' : '<span class="code">(اختياري)</span>'}</label>
       ${isSkip(e, t) ? "" : `${attFile(e, t) ? dlink(attFile(e, t), (e.att || {})[t] ? "الملف الحالي" : "من ملف الشخص") : ""}<input type="file" name="att" data-type="${esc(t)}" accept="application/pdf,image/jpeg,image/png,.doc,.docx">`}
       <label class="chk"><input type="checkbox" name="attskip" data-type="${esc(t)}" ${isSkip(e, t) ? "checked" : ""}> غير مطلوب</label></div>`).join("")}</fieldset>` : ""}`}
@@ -3008,7 +3012,7 @@ function exRead(card){
   const e = JSON.parse(JSON.stringify(expenses[card.dataset.exKey] || {}));
   const v = n => { const el = card.querySelector(`[name="${n}"]`); return el ? el.value.trim() : undefined; };
   e.f = e.f || {};
-  ["prDate","delDate","rfqMode","rfqDate","rfqEnd","delAddr","delMethod","payC","payG","poDate","delCharge","discount","contractNo","grnDate","grnLoc","supInv","srnDate","srnPct","attPeriod","attList","invSrc","invNo","invDate","rcptDate","rcptPurpose","trnNames","cDate","cStart","cEnd","cDuties"]
+  ["prDate","delDate","rfqMode","rfqDate","rfqEnd","delAddr","delMethod","payC","payG","poDate","delCharge","discount","contractNo","grnDate","grnLoc","supInv","srnDate","srnPct","attPeriod","attList","invSrc","invNo","invDate","rcptDate","rcptPurpose","trnNames","cDate","cStart","cEnd","cDuties","charged"]
     .forEach(n => { const x = v(n); if(x !== undefined) e.f[n] = x; });
   const rp = v("reqPick"); if(rp !== undefined){ if(rp === "__new"){ e.f.reqName = v("reqNew") || ""; e.f.reqTitle = v("reqTitle") || ""; } else { e.f.reqName = rp; e.f.reqTitle = ""; } }
   if(card.querySelector('[name="s_name"]')) e.f.sup = {name: v("s_name"), company: v("s_company"), mobile: v("s_mobile"), email: v("s_email"), addr: v("s_addr"), prof: v("s_prof")};
@@ -3110,7 +3114,7 @@ function exFill(p, e, code, copy){
       H33: num(f.delCharge), H34: num(f.discount), H35: T.total, A36: "المجموع : " + wordsCur(T.total)});
     rows(9, 31, (r, it, i) => it ? {["A"+r]: i, ["B"+r]: it.d, ["D"+r]: it.u, ["E"+r]: num(it.q), ["F"+r]: itemPrice(it), ["G"+r]: num(it.dur) || 1, ["H"+r]: tot(it), ["I"+r]: it.n} : {});
   }
-  if(code === "RCPT") Object.assign(c, {K5: dmy(f.rcptDate), K8: n.RCPT, F10: sup.name, F12: sup.prof, F14: f.rcptPurpose || e.title, F16: T.total, F18: wordsCur(T.total), G21: sup.name, G25: s("accountant").name});
+  if(code === "RCPT") Object.assign(c, {K5: dmy(f.rcptDate), K8: n.RCPT, F10: sup.name, F12: sup.prof, F14: f.rcptPurpose || e.title, F16: exCharged(e), F18: wordsCur(exCharged(e)), G21: sup.name, G25: s("accountant").name});
   if(code === "SRN") Object.assign(c, {B1: ex.projectCode || "", C5: s("requester").name, C6: dmy(f.srnDate), C7: f.contractNo, C8: sup.prof, C9: sup.name, C10: sup.mobile,
       A14: e.title, C14: `${num(f.srnPct) || 100}%`, D14: T.total, E14: cur, B19: s("supervisor").name, B20: s("supervisor").title, D20: sup.name, B21: dmy(f.srnDate)});
   if(code === "ATT"){
@@ -3147,7 +3151,7 @@ async function exGenTrn(p, e, say){
   const f = e.f || {}, names = trnList(f.trnNames);
   if(!names.length) throw {code: "tool_error", message: "ارفع ملف Excel بالأسماء أو اكتبها أولاً."};
   if(!f.rcptDate) throw {code: "tool_error", message: "أدخل تاريخ الإيصالات أولاً."};
-  const T = exTotals(e, true); if(!T.total) throw {code: "tool_error", message: "أدخل مبلغ المصروف أولاً (البنود والأسعار)."};
+  const T = {...exTotals(e, true)}; T.total = exCharged(e); if(!T.total) throw {code: "tool_error", message: "أدخل مبلغ المصروف أولاً (البنود والأسعار)."};
   const tpl = await loadX(TPL("exRCPT") || FORM_TPL.RCPT), folder = await exFolder(p, e);
   e.nums = e.nums || {}; if(!e.nums.TRN) e.nums.TRN = e.nums.RCPT || nextNum(p, "RCPT");
   const em = exSigMarks(p, "RCPT"); saveXP.missing = [];
@@ -3189,6 +3193,7 @@ function exWarnings(p, e){
   for(let i = 1; i < seq.length; i++){ const [, n, l] = seq[i];
     const prev = seq.slice(0, i).filter(x => f[x[1]] > f[n]).pop();
     if(prev) w.push(`تاريخ ${l} (${dmy(f[n])}) قبل تاريخ ${prev[2]} (${dmy(f[prev[1]])}).`); }
+  if(hasCharged(e) && num(f.charged) > exTotals(e, true).total) w.push("المبلغ المحمّل على المنحة أكبر من مجموع العملية.");
   if(f.delDate && f.prDate && f.delDate < f.prDate) w.push("تاريخ التسليم قبل تاريخ طلب الشراء.");
   if(f.rfqEnd && f.rfqDate && f.rfqEnd < f.rfqDate) w.push("انتهاء صلاحية العرض قبل تاريخ إرساله.");
   if(forms.includes("SRN") && f.srnDate && f.cEnd && f.srnDate < f.cEnd) w.push("استلام الخدمة قبل نهاية التنفيذ.");
