@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797251213";</script>
+<script>window.APP_VERSION = "1797251804";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -2135,12 +2135,20 @@ async function renumberDocs(say){
   if(!mcp){ say("الوصول إلى Google Drive غير متاح في هذا العرض.", true); return; }
   const local = dirHandle && await dirPerm(true), docFiles = {...(p.docFiles || {})};
   try{
-    if(local) for(const [k, o] of bad){ say(`تحضير ${o.n}.pdf…`); await renameLocal(p.code, `${o.n}.pdf`, `tmp-${k.replace(/[:]/g, "_")}.pdf`).catch(() => {}); }
+    // المرحلة الأولى: أسماء مؤقتة في الدرايف والكمبيوتر، حتى لا يجتمع ملفان بالاسم نفسه لحظة إعادة التسمية
+    // (برنامج مزامنة الدرايف على ويندوز يضيف «(1)» عند أي تكرار ويُبقيه)
+    const tmpName = k => `tmp-${k.replace(/[:]/g, "_")}.pdf`;
     let i = 0;
+    for(const [k, o] of bad){
+      i++; say(`تحضير ${o.n}.pdf (${i}/${bad.length})…`);
+      await mcp.callTool("Google Drive", "update_file", {fileId: o.id, title: tmpName(k)});
+      if(local) await renameLocal(p.code, `${o.n}.pdf`, tmpName(k)).catch(() => {});
+    }
+    i = 0;
     for(const [k, o] of bad){
       i++; const n = map[k]; say(`إعادة تسمية ${o.n} ← ${n} (${i}/${bad.length})…`);
       await mcp.callTool("Google Drive", "update_file", {fileId: o.id, title: `${n}.pdf`});
-      if(local) await renameLocal(p.code, `tmp-${k.replace(/[:]/g, "_")}.pdf`, `${n}.pdf`).catch(() => {});
+      if(local) await renameLocal(p.code, tmpName(k), `${n}.pdf`).catch(() => {});
       docFiles[k] = {...o, n};
     }
     await db.doc("projects/" + p.code).update({docFiles}); p.docFiles = docFiles;
