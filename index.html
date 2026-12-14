@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797246884";</script>
+<script>window.APP_VERSION = "1797251213";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -2044,7 +2044,7 @@ function receiptUnits(p){
       u.push({key: `pay:${d.month}:${id}`, date: monthEnd(d.month), month: d.month, line: pos.code, desc: `${pos.titleEn || pos.title} salary - ${MON_EN[m - 1]} ${y}`, amount: num(pos.salary), label: `${pos.code} - ${v ? v.name : pos.title}`, parts});
     });
   });
-  exOf(p).filter(e => ((e.files || {}).RCPT || (e.files || {}).TRN) && (e.f || {}).rcptDate).forEach(e => {
+  exOf(p).filter(e => exDone(p, e) && (e.f || {}).rcptDate).forEach(e => {
     const pos = pos0(e.line) || {};
     u.push({key: "ex:" + e.id, date: e.f.rcptDate, month: e.f.rcptDate.slice(0, 7), line: pos.code || "", desc: e.descEn || pos.titleEn || e.title, amount: exTotals(e, true).total, label: `${pos.code ? pos.code + " - " : ""}${e.title}`, parts: exParts(p, e)});
   });
@@ -2079,7 +2079,7 @@ function unitMissing(p, x){
   if(x.key.startsWith("ex:")){
     const e = exOf(p).find(y => "ex:" + y.id === x.key); if(!e) return out;
     const cat = exCat(p, e), files = e.files || {}; if(!cat) return out;
-    for(const [k, v] of Object.entries(cat.docs || {})){ if(v !== "req") continue;
+    for(const [k, v] of Object.entries(cat.docs || {})){ if(v !== "req" || isSkip(e, k)) continue;
       if(FORMS.some(f => f[0] === k)){ const o = files[k]; const ok = Array.isArray(o) ? o.length : !!(o && (o.pdf || o.id || o.xlsx)); if(!ok) out.push(FORM_CODE[k] || k); else if(o && !o.pdf && !o.id && !Array.isArray(o)) out.push((FORM_CODE[k] || k) + " (بلا PDF)"); }
       else if(!attFile(e, k)) out.push(k); }
   } else {
@@ -2838,6 +2838,18 @@ const fLabel = k => { const f = FORMS.find(x => x[0] === k); return (FORM_CODE[k
 const dmy = s => s ? s.split("-").reverse().join("/") : "";
 const num = v => Number(v) || 0;
 
+/* طريقة كل مستند في عملية الصرف (e.how، اختياري): "" إنشاء (الافتراضي)، "up" رفع نسخة جاهزة، "skip" غير مطلوب لهذه العملية */
+const HOW = [["","إنشاء"],["up","رفع نسخة جاهزة"],["skip","غير مطلوب"]];
+const howOf = (e, x) => ((e && e.how) || {})[x] || "";
+const isSkip = (e, x) => howOf(e, x) === "skip";
+const formOk = o => Array.isArray(o) ? o.length : !!(o && (o.pdf || o.id || o.xlsx));
+const exResolved = (e, x) => isSkip(e, x) || formOk((e.files || {})[x]);
+/* العملية مكتملة بإيصالها، أو إن كان الإيصال «غير مطلوب» واكتملت بقية مستنداتها */
+function exDone(p, e){
+  const files = e.files || {}; if(formOk(files.RCPT) || formOk(files.TRN)) return true;
+  const forms = exForms(exCat(p, e)), rc = forms.filter(x => x === "RCPT" || x === "TRN");
+  return !!(rc.length && rc.every(x => isSkip(e, x)) && forms.every(x => exResolved(e, x)) && (e.f || {}).rcptDate);
+}
 function exOf(p){ return Object.entries(expenses).filter(([k, e]) => e.project === p.code).map(([k, e]) => ({key: k, ...e})); }
 function exCat(p, e){ const cfg = ecfg(); const id = e.cat || ((p.expense || {}).lines || {})[e.line] || LINE_DEFAULT[e.line] || ""; return (cfg.categories || []).find(c => c.id === id) || null; }
 function exForms(cat){ return cat ? FORMS.map(x => x[0]).filter(k => (cat.docs || {})[k]) : []; }
@@ -2891,18 +2903,23 @@ function exCard(p, e){
   const cat = exCat(p, e), forms = exForms(cat), att = exAttach(cat), f = e.f || {}, files = e.files || {}, k = esc(e.key);
   const line = (p.positions || []).find(x => pid(x) === e.line);
   const mode = e.mode || "stage";
-  const nextIdx = forms.findIndex(x => !files[x]);
+  const nextIdx = forms.findIndex(x => !exResolved(e, x));
   const show = x => forms.includes(x) && (mode === "full" || forms.indexOf(x) <= (nextIdx < 0 ? forms.length : nextIdx));
   const has = x => forms.includes(x);
   const T = exTotals(e, true), thr = thresholdFor(p, T.total);
   const fileLink = (o, l) => o ? dlink(o.pdf || o.xlsx || o.id, l) : "";
   const status = forms.map(x => { const o = files[x]; const ok = Array.isArray(o) ? o.length : !!(o && (o.pdf || o.id || o.xlsx));
+    if(isSkip(e, x)) return `<span class="pill" title="غير مطلوب لهذه العملية">${FORM_CODE[x] || x} —</span>`;
     return `<span class="pill ${ok ? "read" : (cat.docs[x] === "req" ? "err" : "")}">${FORM_CODE[x] || x} ${ok ? "✓" : "✗"}</span>`; }).join("")
-    + att.map(t => `<span class="pill ${attFile(e, t) ? "read" : (cat.docs[t] === "req" ? "err" : "")}">${esc(t)} ${attFile(e, t) ? "✓" : "✗"}</span>`).join("");
+    + att.map(t => isSkip(e, t) ? `<span class="pill" title="غير مطلوب لهذه العملية">${esc(t)} —</span>` : `<span class="pill ${attFile(e, t) ? "read" : (cat.docs[t] === "req" ? "err" : "")}">${esc(t)} ${attFile(e, t) ? "✓" : "✗"}</span>`).join("");
   const inp = (n, l, v, type, extra) => `<div><label>${l}</label><input name="${n}" ${type ? `type="${type}"` : ""} value="${esc(v ?? "")}" ${extra || ""}></div>`;
-  const sec = (x, title, body) => show(x) ? `<fieldset class="exs"><legend>${title} ${files[x] ? `<span class="pill read">تم</span>` : ""}</legend>${body}
+  const howSel = x => `<select name="how_${x}" aria-label="طريقة ${FORM_CODE[x] || x}" style="width:auto;margin-inline-start:8px">${HOW.map(([v, l]) => `<option value="${v}" ${howOf(e, x) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const dateOnly = x => (x === "RCPT" || (x === "TRN" && !has("RCPT"))) ? `<div class="sgrid">${inp("rcptDate", "تاريخ العملية (يحدد الشهر)", f.rcptDate, "date")}</div>` : "";
+  const sec = (x, title, body) => !show(x) ? "" : isSkip(e, x) ? `<fieldset class="exs"><legend>${title} <span class="pill">غير مطلوب</span>${howSel(x)}</legend>${dateOnly(x)}</fieldset>`
+    : `<fieldset class="exs"><legend>${title} ${files[x] ? `<span class="pill read">تم</span>` : ""}${howSel(x)}</legend>${body}
+      ${howOf(e, x) === "up" && !body.includes(`name="up_${x}"`) ? `<div class="file"><label style="margin:0">ارفع النسخة الجاهزة${files[x] ? " (تحل محل الحالية)" : ""}</label><input type="file" name="up_${x}" accept="application/pdf,image/jpeg,image/png"></div>` : ""}
       <div class="row"><span class="current">${Array.isArray(files[x]) ? files[x].map((o, i) => fileLink(o, "نسخة " + (i + 1))).join(" · ") : fileLink(files[x], "الملف")}</span>
-      ${!UPLOAD_FORMS.includes(x) && !(x === "INV" && f.invSrc !== "system") ? `<button type="button" class="ghost" data-ex="gen" data-form="${x}">${files[x] ? "إعادة إنشاء" : "إنشاء"} ${FORM_CODE[x] || x}</button>` : ""}</div></fieldset>` : "";
+      ${howOf(e, x) !== "up" && !UPLOAD_FORMS.includes(x) && !(x === "INV" && f.invSrc !== "system") ? `<button type="button" class="ghost" data-ex="gen" data-form="${x}">${files[x] ? "إعادة إنشاء" : "إنشاء"} ${FORM_CODE[x] || x}</button>` : ""}</div></fieldset>`;
   const items = (e.items && e.items.length ? e.items : [{}]).map((it, i) => `<tr data-it="${i}">
       <td><input name="d" value="${esc(it.d || "")}" aria-label="الوصف"></td><td><input name="u" value="${esc(it.u || "")}" aria-label="الوحدة" style="width:70px"></td>
       <td><input name="q" type="number" min="0" value="${esc(it.q ?? "")}" aria-label="الكمية" style="width:70px"></td>
@@ -2968,8 +2985,9 @@ function exCard(p, e){
       <div class="file"><label style="margin:0">ملف Excel بالأسماء (العمود A من الخلية A2 وما تحتها)</label><input type="file" name="trnFile" accept=".xlsx,.xls,.csv"></div>
       <label>أسماء المتدربين (اسم في كل سطر — تُملأ من الملف ويمكن تعديلها)</label><textarea name="trnNames" rows="5" style="width:100%">${esc(f.trnNames || "")}</textarea>
       <div class="code trninfo">${trnInfo(f.trnNames, T.total, cur0(p))}</div>`)}
-    ${att.length ? `<fieldset class="exs"><legend>المستندات المرفقة</legend>${att.map(t => `<div class="file"><label style="margin:0">${esc(t)} ${cat.docs[t] === "req" ? '<span class="req">*</span>' : '<span class="code">(اختياري)</span>'}</label>
-      ${attFile(e, t) ? dlink(attFile(e, t), (e.att || {})[t] ? "الملف الحالي" : "من ملف الشخص") : ""}<input type="file" name="att" data-type="${esc(t)}" accept="application/pdf,image/jpeg,image/png,.doc,.docx"></div>`).join("")}</fieldset>` : ""}`}
+    ${att.length ? `<fieldset class="exs"><legend>المستندات المرفقة</legend>${att.map(t => `<div class="file"><label style="margin:0">${esc(t)} ${isSkip(e, t) ? "" : cat.docs[t] === "req" ? '<span class="req">*</span>' : '<span class="code">(اختياري)</span>'}</label>
+      ${isSkip(e, t) ? "" : `${attFile(e, t) ? dlink(attFile(e, t), (e.att || {})[t] ? "الملف الحالي" : "من ملف الشخص") : ""}<input type="file" name="att" data-type="${esc(t)}" accept="application/pdf,image/jpeg,image/png,.doc,.docx">`}
+      <label class="chk"><input type="checkbox" name="attskip" data-type="${esc(t)}" ${isSkip(e, t) ? "checked" : ""}> غير مطلوب</label></div>`).join("")}</fieldset>` : ""}`}
     <div class="review exwarn">${exWarnings(p, e).map(esc).join("<br>")}</div>
     <div class="row"><span class="msg exmsg" aria-live="polite"></span><span>
       <button type="button" class="x" data-ex="del">حذف العملية</button>
@@ -2987,6 +3005,10 @@ function exRead(card){
   const rp = v("reqPick"); if(rp !== undefined){ if(rp === "__new"){ e.f.reqName = v("reqNew") || ""; e.f.reqTitle = v("reqTitle") || ""; } else { e.f.reqName = rp; e.f.reqTitle = ""; } }
   if(card.querySelector('[name="s_name"]')) e.f.sup = {name: v("s_name"), company: v("s_company"), mobile: v("s_mobile"), email: v("s_email"), addr: v("s_addr"), prof: v("s_prof")};
   if(v("mode")) e.mode = v("mode");
+  { const how = {...(e.how || {})};
+    card.querySelectorAll('select[name^="how_"]').forEach(el => { const k = el.name.slice(4); if(el.value) how[k] = el.value; else delete how[k]; });
+    card.querySelectorAll('input[name="attskip"]').forEach(el => { const k = el.dataset.type; if(el.checked) how[k] = "skip"; else delete how[k]; });
+    if(Object.keys(how).length || e.how) e.how = how; }
   const ps = v("s_person"); if(ps !== undefined && ps !== "__new") e.personKey = ps;
   if(v("title") !== undefined) e.title = v("title");
   if(v("descEn") !== undefined) e.descEn = v("descEn");
@@ -3038,7 +3060,7 @@ async function exSave(card, say){
     }
   }
   { const cs = card.querySelector('[name="csave"]'), cn = card.querySelector('[name="cname"]'); if(cs && cs.checked && cn && cn.value.trim()) await savePreset(cn.value.trim(), linesOf(e.f.cDuties)); }
-  e.done = !!((e.files || {}).RCPT || (e.files || {}).TRN);
+  e.done = exDone(p, e);
   await db.doc("expenses/" + key).set(e);
   expenses[key] = e;
   return e;
@@ -3176,13 +3198,13 @@ async function exGenerate(card, codes, say){
     say("جارٍ الحفظ…");
     const e = await exSave(card, say), key = card.dataset.exKey;
     const cat = exCat(p, e);
-    const list = (codes && codes[0] === "CONTRACT_WORD" ? ["CONTRACT"] : (codes || exForms(cat))).filter(c => (FORM_TPL[c] || c === "CONTRACT") && !(c === "INV" && (e.f || {}).invSrc !== "system"));
+    const list = (codes && codes[0] === "CONTRACT_WORD" ? ["CONTRACT"] : (codes || exForms(cat))).filter(c => (FORM_TPL[c] || c === "CONTRACT") && !(c === "INV" && (e.f || {}).invSrc !== "system") && !isSkip(e, c) && (codes || howOf(e, c) !== "up"));
     if((list.includes("RCPT") || list.includes("TRN")) && !(e.f || {}).rcptDate){ say("أدخل تاريخ الإيصال أولاً.", true); return; }
-    const keep = async () => { e.done = !!((e.files || {}).RCPT || (e.files || {}).TRN); await db.doc("expenses/" + key).set(e); expenses[key] = e; };
+    const keep = async () => { e.done = exDone(p, e); await db.doc("expenses/" + key).set(e); expenses[key] = e; };
     try{
       for(const c of list){ if(c === "CONTRACT" && codes && codes[0] === "CONTRACT_WORD"){ await exContract(p, e, say, true); await keep(); continue; } if(c === "CONTRACT"){ if(!(codes || []).includes("CONTRACT") && (e.files || {}).CONTRACT && (e.files.CONTRACT || {}).signed) continue; await exContract(p, e, say); } else await exGenForm(p, e, c, say); await keep(); }
     }catch(err){ await keep().catch(() => {}); throw err; }
-    e.done = !!((e.files || {}).RCPT || (e.files || {}).TRN);
+    e.done = exDone(p, e);
     await db.doc("expenses/" + key).set(e);
     editing = false; exOpen.add(key); render(true);
     const m = document.querySelector(`[data-ex-key="${CSS.escape(key)}"] .exmsg`); if(m){ m.className = "msg exmsg ok"; m.textContent = "تم الإنشاء."; }
@@ -3573,7 +3595,7 @@ function todoItems(p){
     if(staff.length) items.push(tsMiss ? {w: 1, t: `جداول الدوام لم تُنشأ (${tsMiss} من ${staff.length})`, tab: "staff"} : {w: 0, t: "جداول الدوام منشأة", tab: "staff"});
     if(staff.length) items.push(prMiss ? {w: 1, t: `إيصالات الرواتب لم تُنشأ (${prMiss} من ${staff.length})`, tab: "staff"} : {w: 0, t: "الرواتب والإيصالات منشأة", tab: "staff"});
   }
-  exOf(p).filter(e => !e.done).forEach(e => { const forms = exForms(exCat(p, e)), nx = forms.find(x => !(e.files || {})[x]);
+  exOf(p).filter(e => !e.done).forEach(e => { const forms = exForms(exCat(p, e)), nx = forms.find(x => !exResolved(e, x));
     items.push({w: 1, t: `عملية «${e.title || "بلا عنوان"}» ${nx ? "بانتظار " + (FORM_CODE[nx] || nx) : "بانتظار تحديد توثيقات فئتها"}`, tab: "exp", ex: e.key}); });
   const units = receiptUnits(p), df = p.docFiles || {}, un = units.filter(x => (m === "all" || x.month === m) && !df[x.key]);
   if(un.length) items.push({w: 1, t: `${un.length} مستند لم يُدمج`, tab: un.some(x => x.key.startsWith("pay:")) ? "staff" : "exp"});
@@ -3764,7 +3786,7 @@ document.addEventListener("change", e => {
         // إعادة رسم البطاقة ليظهر فوراً وجود الهوية والسيرة ومرفقات هذا الشخص
         const k = card.dataset.exKey; expenses[k] = exRead(card); exOpen.add(k); card.outerHTML = exCard(projects[current], {key: k, ...expenses[k]}); }
     }
-    if(card && ["mode","invSrc","rfqMode"].includes(e.target.name)){ const k = card.dataset.exKey;
+    if(card && (["mode","invSrc","rfqMode","attskip"].includes(e.target.name) || String(e.target.name || "").startsWith("how_"))){ const k = card.dataset.exKey;
       const keep = [...card.querySelectorAll('[name^="np_"]:not([type="file"]),[name="s_person"],[name="reqNew"],[name="reqTitle"]')].map(i => [i.name, i.value]);
       expenses[k] = exRead(card); exOpen.add(k); card.outerHTML = exCard(projects[current], {key: k, ...expenses[k]});
       const nc = document.querySelector(`[data-ex-key="${CSS.escape(k)}"]`);
