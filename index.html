@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797252386";</script>
+<script>window.APP_VERSION = "1797256211";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -3456,6 +3456,11 @@ async function rpMake(say){
   const p = projects[current];
   if(!mcp){ say("الوصول إلى Google Drive غير متاح في هذا العرض.", true); return; }
   if(p.reportKind === "frf"){ try{ await rpMakeFrf(p, say); }catch(e){ say(e && e.code === "tool_error" ? (e.message || mcpMessage(e)) : mcpMessage(e), true); } return; }
+  /* إعداد اختياري لكل منحة: report.keepFormulas = true يمنع التطبيق من الكتابة في أي خلية فيها معادلة في قالب المانح. الافتراضي false (السلوك القديم). */
+  const keepF = !!((p.report || {}).keepFormulas);
+  const hasF = (xml, ref) => new RegExp(`<c r="${ref}"[^>]*?(?<!/)>(?:(?!</c>|<c )[\\s\\S])*?<f[ >/]`).test(xml);
+  const setC = (xml, ref, val) => keepF && hasF(xml, ref) ? xml : setCell(xml, ref, val);
+  const putC = (xml, ref, val) => keepF && hasF(xml, ref) ? xml : putCell(xml, ref, val);
   try{
     say("جارٍ الحفظ…");
     const ex = await rpSave(), tx = txList(p, rpMonth);
@@ -3481,35 +3486,35 @@ async function rpMake(say){
       let add = ""; for(let i = 0; i < extra; i++){ const r = 46 + i; add += row45.replace(/<row r="45"/, `<row r="${r}"`).replace(/r="([A-Z]+)45"/g, (m0, c) => `r="${c}${r}"`).replace(/<f>[\s\S]*?<\/f>/g, "").replace(/<v>[\s\S]*?<\/v>/g, ""); }
       x = x.replace(/(<row r="45"[\s\S]*?<\/row>)/, "$1" + add).replace(/<dimension ref="[^"]+"\/>/, `<dimension ref="A1:J${45 + extra}"/>`);
     }
-    x = setCell(setCell(setCell(x, "D1", ex.orgEn || ""), "E4", Math.round(totLocal)), "I4", avg);
+    x = setC(setC(setC(x, "D1", ex.orgEn || ""), "E4", Math.round(totLocal)), "I4", avg);
     for(let i = 0; i < Math.max(40, tx.length); i++){
       const r = 6 + i, t = tx[i];
       const v = t ? {A: t.n, B: t.line, C: dmy(t.date), D: t.desc, E: t.amount, F: t.amount, G: t.eur, H: "C", I: ""} : {A: null, B: null, C: null, D: null, E: null, F: null, G: null, H: null, I: null};
-      for(const [c, val] of Object.entries(v)) x = setCell(x, c + r, val);
+      for(const [c, val] of Object.entries(v)) x = setC(x, c + r, val);
     }
     zip.file(fTx, x);
     // الملخص
     let s = await zip.file(fSum).async("string");
     const end = monthEnd(rpMonth), lines = (p.positions || []), grand = lines.reduce((t, pos) => t + lineTotal(p, pos), 0);
-    s = setCell(setCell(setCell(setCell(s, "E5", ex.orgEn || ""), "E7", p.name || p.code), "E9", `${dmy(p.start)} - ${dmy(end)}`), "E11", avg);
+    s = setC(setC(setC(setC(s, "E5", ex.orgEn || ""), "E7", p.name || p.code), "E9", `${dmy(p.start)} - ${dmy(end)}`), "E11", avg);
     const byLine = {}; tx.forEach(t => { byLine[t.line] = (byLine[t.line] || 0) + t.eur; });
     const bd = p.budget || {}, bRate = num(bd.rate), bItems = bd.items || {}, bSec = bd.sections || {};
-    for(const [code, r] of Object.entries(SEC_ROWS)) if(bSec[code]) s = setCell(s, "D" + r, bSec[code]);
+    for(const [code, r] of Object.entries(SEC_ROWS)) if(bSec[code]) s = setC(s, "D" + r, bSec[code]);
     for(const [code, r] of Object.entries(SUM_ROWS)){
       const pos = lines.find(x => x.code === code);
       const appr = !pos ? null : bRate ? Math.round(lineTotal(p, pos) / bRate * 100) / 100 : (num(ex.approvedEur) && grand ? Math.round(lineTotal(p, pos) / grand * num(ex.approvedEur) * 100) / 100 : null);
       const spent = byLine[code] ? Math.round(byLine[code] * 100) / 100 : (pos ? 0 : null);
-      s = setCell(s, "D" + r, pos ? ((bItems[code] || {}).name || pos.titleEn || pos.title) : "");
-      s = setCell(setCell(setCell(s, "E" + r, appr), "F" + r, spent), "H" + r, spent);
+      s = setC(s, "D" + r, pos ? ((bItems[code] || {}).name || pos.titleEn || pos.title) : "");
+      s = setC(setC(setC(s, "E" + r, appr), "F" + r, spent), "H" + r, spent);
     }
-    if(ex.receivedEur !== "" && ex.receivedEur !== undefined) s = setCell(s, "H37", num(ex.receivedEur));
+    if(ex.receivedEur !== "" && ex.receivedEur !== undefined) s = setC(s, "H37", num(ex.receivedEur));
     zip.file(fSum, s);
     // ورقة الموازنة من الموازنة الأساسية
     const fBud = sheetFile("BUDGET");
     if(fBud && bRate){
       let b = await zip.file(fBud).async("string");
-      b = putCell(putCell(putCell(putCell(b, "C4", bd.country || "Syria"), "C6", bd.org || ex.orgEn || ""), "C8", bd.period || ""), "C10", num(bd.requested) || "");
-      b = putCell(putCell(b, "D13", bRate), "F13", bd.currencyLocal || (p.contract || {}).currency || "");
+      b = putC(putC(putC(putC(b, "C4", bd.country || "Syria"), "C6", bd.org || ex.orgEn || ""), "C8", bd.period || ""), "C10", num(bd.requested) || "");
+      b = putC(putC(b, "D13", bRate), "F13", bd.currencyLocal || (p.contract || {}).currency || "");
       const sstF = zip.file("xl/sharedStrings.xml"), sst = sstF ? [...(await sstF.async("string")).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => [...m[1].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map(t => t[1]).join("")) : [];
       const rowsOf = {}; [...b.matchAll(/<c r="A(\d+)"([^>]*?)(?<!\/)>([\s\S]*?)<\/c>/g)].forEach(m => { let v = "";
         if(/t="s"/.test(m[2])){ const i = (m[3].match(/<v>(\d+)<\/v>/) || [])[1]; v = i !== undefined ? (sst[+i] || "") : ""; }
@@ -3519,21 +3524,24 @@ async function rpMake(say){
       for(const [code, r] of Object.entries(rowsOf)){
         if(bSec[code] !== undefined) continue;
         const pos = lines.find(x => x.code === code), it = bItems[code] || {};
-        if(!pos){ for(const c of "BCDEFG") b = putCell(b, c + r, null); continue; }
+        if(!pos){ for(const c of "BCDEFG") b = putC(b, c + r, null); continue; }
         const loc = lineTotal(p, pos), eur = Math.round(loc / bRate * 100) / 100, sec = Object.keys(bSec).filter(k => code.startsWith(k + ".")).sort((a, c) => c.length - a.length)[0];
         if(sec){ secTot[sec] = secTot[sec] || [0, 0]; secTot[sec][0] += loc; secTot[sec][1] += eur; }
-        b = putCell(putCell(putCell(putCell(putCell(putCell(b, "B" + r, it.name || pos.titleEn || pos.title), "C" + r, num(pos.salary)), "D" + r, it.unit || pos.unitName || ""), "E" + r, num(pos.count) || 1), "F" + r, loc), "G" + r, eur);
+        b = putC(putC(putC(putC(putC(putC(b, "B" + r, it.name || pos.titleEn || pos.title), "C" + r, num(pos.salary)), "D" + r, it.unit || pos.unitName || ""), "E" + r, num(pos.count) || 1), "F" + r, loc), "G" + r, eur);
       }
       let gl = 0, ge = 0;
       for(const code of Object.keys(bSec)){ const r = rowsOf[code]; if(!r) continue; const [l, e2] = secTot[code] || [0, 0]; if(!code.includes(".") || !Object.keys(bSec).some(k => k !== code && k.startsWith(code + "."))){ gl += l; ge += e2; }
-        b = putCell(putCell(putCell(b, "B" + r, bSec[code]), "F" + r, l), "G" + r, Math.round(e2 * 100) / 100); }
+        b = putC(putC(putC(b, "B" + r, bSec[code]), "F" + r, l), "G" + r, Math.round(e2 * 100) / 100); }
       const gi = sst.findIndex(t => /GRAND TOTAL/i.test(t));
       const gr = (gi >= 0 && (b.match(new RegExp(`<c r="[A-Z]+(\\d+)"[^>]*t="s"[^>]*><v>${gi}<\/v>`)) || [])[1]) || (b.match(/<c r="[A-Z]+(\d+)"[^>]*>(?:(?!<\/c>)[\s\S])*GRAND TOTAL/) || [])[1];
-      if(bd.noteRate) b = putCell(b, "B13", bd.noteRate);
-      if(bd.headTotal) b = putCell(b, "G18", bd.headTotal);
-      if(gr){ b = putCell(putCell(b, "F" + gr, gl), "G" + gr, Math.round(ge * 100) / 100); }
+      if(bd.noteRate) b = putC(b, "B13", bd.noteRate);
+      if(bd.headTotal) b = putC(b, "G18", bd.headTotal);
+      if(gr){ b = putC(putC(b, "F" + gr, gl), "G" + gr, Math.round(ge * 100) / 100); }
       zip.file(fBud, b);
     }
+    // مع keepFormulas: إعادة حساب المعادلات عند فتح الملف
+    if(keepF){ const wbx = await zip.file("xl/workbook.xml").async("string");
+      zip.file("xl/workbook.xml", /<calcPr[^>]*fullCalcOnLoad/.test(wbx) ? wbx : /<calcPr/.test(wbx) ? wbx.replace(/<calcPr/, '<calcPr fullCalcOnLoad="1"') : wbx.replace("</workbook>", '<calcPr fullCalcOnLoad="1"/></workbook>')); }
     // إزالة سلسلة الحساب القديمة ليعيد البرنامج الحساب
     if(zip.file("xl/calcChain.xml")){ zip.remove("xl/calcChain.xml");
       zip.file("[Content_Types].xml", (await zip.file("[Content_Types].xml").async("string")).replace(/<Override[^>]*calcChain[^>]*\/>/, ""));
