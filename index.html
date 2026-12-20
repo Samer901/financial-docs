@@ -287,7 +287,7 @@ details.excard{border-radius:10px}
     <section id="tab-rep" class="tabpane" hidden><div id="repBox"></div></section>
   </main>
 </div>
-<script>window.APP_VERSION = "1797256211";</script>
+<script>window.APP_VERSION = "1797775915";</script>
 <script src="config.js?v=1794767799"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="platform.js?v=1797246409"></script>
@@ -2945,6 +2945,9 @@ function exCard(p, e){
   return `<details class="excard" data-ex-key="${k}" ${exOpen.has(e.key) ? "open" : ""}>
     <summary class="card-head" style="cursor:pointer"><div><div class="title">${esc(e.title || "عملية صرف")}</div>
       <div class="code">${line ? "بند " + esc(line.code) + " · " : ""}${cat ? esc(cat.name) : '<span class="review">لا فئة مربوطة — حددها في أنشطة المشروع</span>'} · المجموع ${T.total.toLocaleString("en-US")}${hasCharged(e) ? " · المحمّل على المنحة " + exCharged(e).toLocaleString("en-US") : ""}${e.month ? " · " + monLabel(e.month) : ""}${e.done ? " · مكتملة" : ""}</div></div><span class="chips">${status}</span></summary>
+    <div class="sgrid"><div><label>التحميل على بند الموازنة</label><select name="exline_set">${(() => { const ps = p.positions || [], cur = ps.some(x => pid(x) === e.line) ? e.line : "";
+      return '<option value="">— بلا بند (لن يدخل التقرير المالي) —</option>' + ps.map(x => `<option value="${esc(pid(x))}" ${pid(x) === cur ? "selected" : ""}>${esc(x.code || "")} - ${esc(x.title || "")}${x.sec === "indirect" ? " (غير مباشر)" : ""}</option>`).join(""); })()}</select></div></div>
+    ${line ? "" : '<p class="review">هذا المصروف غير محمّل على بند موازنة ولن يدخل التقرير المالي.</p>'}
     ${!cat || !forms.length ? '<p class="review">حدّد توثيقات هذه الفئة من تبويب «أنشطة المشروع» أولاً.</p>' : `
     <div class="sgrid">
       <div><label>طريقة الإنشاء</label><select name="mode"><option value="stage" ${mode === "stage" ? "selected" : ""}>مرحلة بمرحلة</option><option value="full" ${mode === "full" ? "selected" : ""}>إنشاء كامل دفعة واحدة</option></select></div>
@@ -3017,6 +3020,7 @@ function exRead(card){
   const rp = v("reqPick"); if(rp !== undefined){ if(rp === "__new"){ e.f.reqName = v("reqNew") || ""; e.f.reqTitle = v("reqTitle") || ""; } else { e.f.reqName = rp; e.f.reqTitle = ""; } }
   if(card.querySelector('[name="s_name"]')) e.f.sup = {name: v("s_name"), company: v("s_company"), mobile: v("s_mobile"), email: v("s_email"), addr: v("s_addr"), prof: v("s_prof")};
   if(v("mode")) e.mode = v("mode");
+  { const ls = v("exline_set"); if(ls !== undefined && ls !== (e.line || "")){ if(!e.cat){ const c0 = exCat(projects[current], e); if(c0) e.cat = c0.id; } e.line = ls; } }
   { const how = {...(e.how || {})};
     card.querySelectorAll('select[name^="how_"]').forEach(el => { const k = el.name.slice(4); if(el.value) how[k] = el.value; else delete how[k]; });
     card.querySelectorAll('input[name="attskip"]').forEach(el => { const k = el.dataset.type; if(el.checked) how[k] = "skip"; else delete how[k]; });
@@ -3807,7 +3811,7 @@ document.addEventListener("change", e => {
         // إعادة رسم البطاقة ليظهر فوراً وجود الهوية والسيرة ومرفقات هذا الشخص
         const k = card.dataset.exKey; expenses[k] = exRead(card); exOpen.add(k); card.outerHTML = exCard(projects[current], {key: k, ...expenses[k]}); }
     }
-    if(card && (["mode","invSrc","rfqMode","attskip"].includes(e.target.name) || String(e.target.name || "").startsWith("how_"))){ const k = card.dataset.exKey;
+    if(card && (["mode","invSrc","rfqMode","attskip","exline_set"].includes(e.target.name) || String(e.target.name || "").startsWith("how_"))){ const k = card.dataset.exKey;
       const keep = [...card.querySelectorAll('[name^="np_"]:not([type="file"]),[name="s_person"],[name="reqNew"],[name="reqTitle"]')].map(i => [i.name, i.value]);
       expenses[k] = exRead(card); exOpen.add(k); card.outerHTML = exCard(projects[current], {key: k, ...expenses[k]});
       const nc = document.querySelector(`[data-ex-key="${CSS.escape(k)}"]`);
